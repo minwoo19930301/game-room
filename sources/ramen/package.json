@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4201 --strictPort",
     "test": "node --test tests/*.test.js",
-    "capture": "node scripts/capture.mjs"
+    "capture": "node scripts/capture.mjs",
+    "qa:browser": "node scripts/browser-serve.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "0.1.80",

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame } from '../src/engine.js';
+import { createGame, daySeconds } from '../src/engine.js';
 import { createCookingPreview } from '../src/preview.js';
 
 test('cooking preview follows real orders, heat and serving across all burners', () => {
@@ -24,14 +24,14 @@ test('cooking preview follows real orders, heat and serving across all burners',
   }
   assert.equal(game.practice, true);
   assert.equal(game.phase, 'play');
-  assert.equal(game.time, 150, 'practice keeps the normal day clock frozen');
+  assert.equal(game.time, daySeconds(game), 'practice keeps the normal day clock frozen');
   assert.deepEqual([...tools].sort(), ['egg', 'green', 'noodle', 'spice', 'water']);
   assert.deepEqual([...burners].sort(), [0, 1, 2, 3]);
   assert(activePots >= 2);
   assert(servings >= 10);
   assert.equal(game.served, servings);
   assert(!events.has('error') && !events.has('burn'));
-  assert.equal(game.spares, 3);
+  assert.equal(game.spares, game.rules.spares);
 });
 
 test('preview is opt-in and ignores invalid simulation time', () => {

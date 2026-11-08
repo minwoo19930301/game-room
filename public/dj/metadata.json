@@ -1,0 +1,18 @@
+{
+  "title": "드롭 더 비트",
+  "description": "레코드를 골라 걸고, 드롭에 맞춰 건반과 턴테이블을. 직접 지은 EDM 13곡의 디제잉 리듬 게임.",
+  "path": "/dj/",
+  "preview": "/dj/?preview=1",
+  "category": "web-games",
+  "players": 1,
+  "tags": ["리듬", "디제잉", "키보드 · 터치"],
+  "source": {"type": "original", "created": "2026-11-08", "license": "MIT"},
+  "rendering": "Canvas 2D club stage, CSS 3D record crate, Web Audio synthesis without samples",
+  "tracks": 13,
+  "genres": ["PROGRESSIVE HOUSE", "FUTURE BASS", "TRANCE", "BIG ROOM", "DRUM & BASS", "SYNTHWAVE", "ELECTRO HOUSE", "LO-FI HOUSE", "HARDSTYLE", "MOOMBAHTON", "CLASSIC REMIX"],
+  "shared": {
+    "lib/songs.js": "phone-controller-games public/common/music/songs.js (copy)",
+    "src/crate.js": "phone-controller-games public/common/disc-picker.js (adapted)"
+  },
+  "fonts": ["fonts/Pretendard-OFL.txt", "fonts/Anton-OFL.txt"]
+}

@@ -94,12 +94,19 @@
     </td>
   </tr>
   <tr>
-    <td colspan="3" align="center" valign="top">
+    <td width="33%" align="center" valign="top">
       <a href="public/art/previews/chess.png"><img src="public/art/previews/chess.png" width="280" alt="클래식 체스 실제 게임 화면"></a><br>
       <strong>클래식 체스</strong><br>
       <sub>1인 · 보드게임</sub><br>
       <a href="https://minwoo19930301.github.io/game-room/chess/">플레이</a> · <a href="public/chess/">소스</a>
     </td>
+    <td width="33%" align="center" valign="top">
+      <a href="public/art/previews/dj.png"><img src="public/art/previews/dj.png" width="280" alt="드롭 더 비트 실제 게임 화면"></a><br>
+      <strong>드롭 더 비트</strong><br>
+      <sub>1인 · 디제잉 리듬 · EDM 13곡</sub><br>
+      <a href="https://minwoo19930301.github.io/game-room/dj/">플레이</a> · <a href="public/dj/">소스</a> · <a href="public/dj/README.md">안내</a>
+    </td>
+    <td width="33%"></td>
   </tr>
 </table>
 

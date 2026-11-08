@@ -15,8 +15,10 @@ import {
   DAYS,
 } from "../src/engine.js";
 import { hit, POT_POS, TOOL_POS, TRAY } from "../src/renderer.js";
+// 아래 수치(70초 인내심, 7–13초 완벽 구간, 34초 탐, 여분 3개, 목표 6,000원…)는 원래 영업 규칙이며
+// 지금은 "어려움" 난이도입니다. 쉬움·보통은 difficulty.test.js 에서 따로 검사합니다.
 const fresh = (practice = false) => {
-  const g = createGame();
+  const g = createGame({ difficulty: "hard" });
   startDay(g, 1, practice);
   return g;
 };

@@ -19,6 +19,7 @@ GAMES = [
     ('football-rescue', '플라잉 슛 구출작전', 'football-rescue/', '1인', 'ACTION'),
     ('gate-defense', '게이트 러시', 'gate-defense/', '1인', 'RUNNER'),
     ('chess', '클래식 체스', 'chess/', '1인', 'BOARD'),
+    ('dj', '드롭 더 비트', 'dj/', '1인', 'RHYTHM'),
 ]
 
 def version(path):

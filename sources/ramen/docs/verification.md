@@ -12,3 +12,11 @@
 CPU WOFF2 로더의 폰트 등록 실패를 발견하여 CPU 캡처/테스트에만 공식 `galmuri@2.40.3` TTF를 사용했다. 런타임은 동봉 WOFF2를 사용한다. 로컬 OS 폰트를 복사하지 않았다.
 
 실제 브라우저 검증은 통합 담당자가 별도 수행 중이다. 이 파일의 CPU 결과는 키보드/마우스/터치 브라우저 검증, 모바일 실기기, 오디오 청취 또는 사람의 캠페인 완주를 증명하지 않는다.
+
+
+## 2026-11-08 · 서빙 수정과 난이도
+
+- `npm test`: 51개 통과. 새 `tests/serving.test.js`(서빙 입력 19개)와 `tests/difficulty.test.js`(난이도 8개). 원래 수치를 검사하던 기존 엔진 테스트는 그 수치가 지금의 "어려움"이므로 `createGame({ difficulty: "hard" })`로 고정했다.
+- `npm run build`(워크스페이스 `sources/ramen`)와 `public/ramen` 복사. 다른 게임은 다시 빌드하지 않았다.
+- `npm run capture`: 워크스페이스 설치에서 galmuri 폰트를 찾지 못해 실패하던 경로를 저장소 루트 `node_modules`로 고쳤다. 배경도 실제 게임과 같은 `noodle-kitchen.png`로 맞췄다.
+- 실제 브라우저 결과는 [browser-qa.md](browser-qa.md).

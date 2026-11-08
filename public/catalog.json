@@ -89,5 +89,12 @@
     "url": "chess/",
     "players": "1인",
     "genre": "BOARD"
+  },
+  {
+    "id": "dj",
+    "title": "드롭 더 비트",
+    "url": "dj/",
+    "players": "1인",
+    "genre": "RHYTHM"
   }
 ]

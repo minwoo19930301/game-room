@@ -33,7 +33,7 @@ for attempt in range(25):
 
 catalog = json.loads(fetch(base + 'catalog.json'))
 assert catalog == local, 'Live catalog does not match this commit'
-assert len(catalog) == 13, 'Expected thirteen games'
+assert len(catalog) == 14, 'Expected fourteen games'
 entry_urls = [base] + [urljoin(base, game['url']) for game in catalog]
 asset_urls = {urljoin(base, f"art/previews/{game['id']}.png") for game in catalog}
 

@@ -67,6 +67,11 @@ test("drag, pour, drop, reduced-motion and missing-background rendering are safe
     { drop: { pot: 0, tool: "egg", start: g.clock } },
     { reducedMotion: true },
     { preview: true },
+    // 작은 화면: 글씨 배율, 세로 휴대폰 안내 줄, 지난 날의 효과(시작 시각이 미래)도 안전해요
+    { textScale: 1.6, toast: { message: "쟁반이나 주문표를 누르면 서빙!", time: 2 } },
+    { domHints: true, toast: { message: "숨겨져요", time: 2 } },
+    { fx: [{ kind: "reject", start: g.clock + 90 }, { kind: "coin", text: "+1,000원", grade: "완벽해요!", x: 1030, y: 735, start: g.clock + 90 }] },
+    { pointer: { x: 1200, y: 900 }, heldPot: 0, carryMode: "drag", textScale: 1.5 },
   ])
     assert.doesNotThrow(() =>
       draw(ctx, g, { ...ui(), ...modifiers }, background),
