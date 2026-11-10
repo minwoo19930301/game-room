@@ -8,8 +8,15 @@
 // 소리 길
 //   드럼 ───────────────────────────────┐
 //   악기 → 펌프(사이드체인 더킹) ─────────┼→ DJ 하이패스 → DJ 로우패스 → 톤 → 글루 컴프 → 리미터 → 소프트 클립 → 출력
-//   잔향·딜레이(보내기) → 펌프 ──────────┘
+//   잔향·딜레이·코러스(보내기) → 펌프 ───┘                    (→ 초저역 컷 → 중저역 정리 → 공기감 셸프)
 // 사이드체인은 킥이 칠 때마다 펌프 버스의 음량을 순간 낮췄다가 박자에 맞춰 되돌리는 방식입니다.
+//
+// 기계음처럼 들리지 않게 하는 장치
+//   - 톱니파는 위상을 돌린 파형 16개 중 하나로 시작합니다. 겹친 톱니가 매번 같은 위상에서 출발하면 소리가 납작하고 '삐-' 하게 들립니다.
+//   - 슈퍼소 겹침은 가운데로 몰리고 바깥으로 벌어지는 고르지 않은 간격에 아주 작은 흔들림을 섞습니다(아날로그 신스처럼).
+//   - 하이햇·크래시·라이드·클랩·킥 어택은 금속 배음까지 섞어 미리 한 번 그려 둔 버퍼를 틉니다(노드 수도 줄어 가볍습니다).
+//   - 패드·슈퍼소·플럭·피아노는 스테레오 코러스와 미리 지연(pre-delay)을 둔 긴 홀 잔향으로 공간을 넓힙니다.
+//   - 보내기 효과는 모두 원음과 나란히 붙습니다. 원음 길에는 지연이 없어서 판정 시계와 박자가 그대로입니다.
 
 export const midiToFreq = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -50,26 +57,144 @@ function crackleBuf(ctx) {
   }
   return s.crackle;
 }
-function impulse(ctx, sec = 2.4, decay = 3.2) {
+function impulse(ctx, sec = 2.4, decay = 3.2, pre = 0) {
   const s = store(ctx);
-  const key = 'ir' + sec;
+  const key = `ir${sec}/${decay}/${pre}`;
   if (!s[key]) {
-    const n = Math.floor(ctx.sampleRate * sec);
-    const b = ctx.createBuffer(2, n, ctx.sampleRate);
+    const sr = ctx.sampleRate;
+    const n = Math.floor(sr * sec);
+    const b = ctx.createBuffer(2, n, sr);
+    const p0 = Math.floor(sr * pre);
+    // 초기 반사: 좌우가 서로 다른 짧은 메아리 몇 개
+    const ER = [[0.0079, 0.42], [0.0131, 0.33], [0.0197, 0.3], [0.0263, 0.24], [0.0347, 0.2], [0.0431, 0.16], [0.0523, 0.12]];
     for (let c = 0; c < 2; c++) {
       const d = b.getChannelData(c);
-      let x = 777 + c * 991, lp = 0;
-      for (let i = 0; i < n; i++) {
+      let x = 777 + c * 991, lp = 0, lp2 = 0;
+      for (let i = p0; i < n; i++) {
         x = (x * 1103515245 + 12345) & 0x7fffffff;
-        const w = x / 0x3fffffff - 1, k = i / n;
-        lp += (w - lp) * (0.6 - 0.45 * k);
-        const pre = i < ctx.sampleRate * 0.015 ? i / (ctx.sampleRate * 0.015) : 1;
-        d[i] = lp * Math.pow(1 - k, decay) * pre;
+        const w = x / 0x3fffffff - 1, k = (i - p0) / (n - p0);
+        // 시간이 지날수록 고역이 먼저 사라집니다(실제 홀처럼).
+        const a = 0.62 - 0.52 * Math.sqrt(k);
+        lp += (w - lp) * a; lp2 += (lp - lp2) * Math.min(1, a * 1.6);
+        const fade = i - p0 < sr * 0.02 ? (i - p0) / (sr * 0.02) : 1;
+        d[i] = lp2 * Math.pow(1 - k, decay) * fade * 1.3;
       }
+      if (pre > 0) for (const [t, g] of ER) { const i = p0 + Math.floor(sr * (t * (c ? 1.13 : 0.91))); if (i < n) d[i] += g * (c ? -1 : 1); }
     }
     s[key] = b;
   }
   return s[key];
+}
+// 위상을 돌린 톱니파(대역 제한 배음 합). 같은 음을 여러 겹 쌓아도 매번 다른 위상에서 시작하게 합니다.
+const SAW_PHASES = 16;
+function sawWave(ctx, k) {
+  let m = pwCache.get(ctx);
+  if (!m) { m = new Map(); pwCache.set(ctx, m); }
+  const key = 'saw' + k;
+  if (!m.has(key)) {
+    const N = 512, re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    const ph = (k / SAW_PHASES) * Math.PI * 2;
+    for (let h = 1; h <= N; h++) { const a = ((h % 2 ? 1 : -1) * 2) / (Math.PI * h); re[h] = a * Math.sin(h * ph); im[h] = a * Math.cos(h * ph); }
+    m.set(key, ctx.createPeriodicWave(re, im));
+  }
+  return m.get(key);
+}
+// 미리 그려 두는 타악기 버퍼. 한 번만 계산하고 같은 오디오 컨텍스트에서 계속 다시 씁니다.
+function biquadFn(type, f, q, sr) {
+  const w = (2 * Math.PI * f) / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q);
+  let b0, b1, b2;
+  if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else if (type === 'bp') { b0 = al; b1 = 0; b2 = -al; } else { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; }
+  const a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  return (x) => { const y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
+}
+function drawn(ctx, key, sec, fill) {
+  const s = store(ctx);
+  if (!s[key]) {
+    const sr = ctx.sampleRate, n = Math.floor(sr * sec);
+    const b = ctx.createBuffer(2, n, sr);
+    for (let c = 0; c < 2; c++) {
+      let x = 4242 + c * 31337;
+      const R = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x3fffffff - 1; };
+      fill(b.getChannelData(c), sr, c, R);
+    }
+    // 최고값 1로 맞춥니다.
+    let pk = 0;
+    for (let c = 0; c < 2; c++) for (const v of b.getChannelData(c)) pk = Math.max(pk, Math.abs(v));
+    if (pk > 0) for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] /= pk; }
+    s[key] = b;
+  }
+  return s[key];
+}
+// 808 계열 금속 배음(사각파 여섯 개)
+const METAL = [205.3, 304.4, 369.6, 522.7, 540, 800];
+const sq = (ph) => (ph % 1 < 0.5 ? 1 : -1);
+function hatBuf(ctx, open) {
+  return drawn(ctx, open ? 'hatO' : 'hatC', open ? 0.9 : 0.22, (d, sr, c, R) => {
+    const hp = biquadFn('hp', 7000, 0.75, sr), hp2 = biquadFn('hp', 5200, 0.6, sr), bp = biquadFn('bp', 10500, 1.1, sr);
+    const dk = Math.exp(-1 / ((open ? 0.32 : 0.045) * sr));
+    let e = 1;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr;
+      let m = 0;
+      for (let k = 0; k < 6; k++) m += sq(t * METAL[k] * (c ? 1.004 : 1));
+      const raw = m * 0.12 + R() * 0.7;
+      const y = hp(hp2(raw));
+      d[i] = (y + bp(y) * 0.8) * e * Math.min(1, i / (sr * 0.0006));
+      e *= dk;
+    }
+  });
+}
+function cymbalBuf(ctx, kind) {
+  const ride = kind === 'ride';
+  return drawn(ctx, kind, ride ? 1.4 : 2.4, (d, sr, c, R) => {
+    // 비정수 배음 여러 개 + 노이즈. 높은 배음일수록 빨리 사라집니다.
+    let x = 99 + c * 7;
+    const r = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff; };
+    const P = Array.from({ length: ride ? 16 : 24 }, () => { const f = (ride ? 2400 : 3000) + r() * (ride ? 7000 : 9500); return [f, (ride ? 0.25 + r() * 0.9 : 0.35 + r() * 1.3) * (ride ? 0.6 : 0.55), r() * 6.28, 0.4 + r() * 0.6]; });
+    if (ride) P.push([3150, 0.5, 0, 0.6], [4750, 0.5, 0, 0.35], [6300, 0.5, 0, 0.25]);
+    // 부분음마다 (cos, sin) 를 회전시키고 진폭에 감쇠 계수를 곱해 나갑니다.
+    const n = P.length, re = new Float64Array(n), im = new Float64Array(n), cw = new Float64Array(n), sw = new Float64Array(n), amp = new Float64Array(n), dk = new Float64Array(n);
+    P.forEach(([f, dec, ph, g], k) => { re[k] = Math.cos(ph); im[k] = Math.sin(ph); cw[k] = Math.cos((2 * Math.PI * f) / sr); sw[k] = Math.sin((2 * Math.PI * f) / sr); amp[k] = g; dk[k] = Math.exp(-1 / (dec * sr)); });
+    const hp = biquadFn('hp', ride ? 3800 : 3200, 0.7, sr), hpm = biquadFn('hp', 2600, 0.7, sr);
+    const nk = Math.exp(-1 / ((ride ? 0.18 : 0.75) * sr)), tk = Math.exp(-1 / (0.02 * sr));
+    let ne = 1, te = 1;
+    for (let i = 0; i < d.length; i++) {
+      let m = 0;
+      for (let k = 0; k < n; k++) { const a = re[k] * cw[k] - im[k] * sw[k]; im[k] = re[k] * sw[k] + im[k] * cw[k]; re[k] = a; m += amp[k] * im[k]; amp[k] *= dk[k]; }
+      const nz = hp(R()) * (ride ? 0.35 : 1.0) * ne;
+      ne *= nk;
+      const att = Math.min(1, i / (sr * 0.0015));
+      d[i] = (hpm(m) * (ride ? 0.16 : 0.07) + nz * 0.8) * att * (1 + 1.6 * te);
+      te *= tk;
+    }
+  });
+}
+function clapBuf(ctx) {
+  return drawn(ctx, 'clap', 0.6, (d, sr, c, R) => {
+    const bp = biquadFn('bp', 1150, 1.0, sr), bp2 = biquadFn('bp', 2400, 1.3, sr), hp = biquadFn('hp', 650, 0.7, sr);
+    // 손뼉 여러 장이 조금씩 어긋나 맞부딪치는 모양. 좌우 채널은 어긋남이 달라 넓게 들립니다.
+    const hits = c ? [0, 0.0094, 0.0201, 0.0297] : [0, 0.0112, 0.0215, 0.0318];
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr;
+      let env = 0;
+      for (let k = 0; k < hits.length; k++) {
+        const dt = t - hits[k];
+        if (dt >= 0) env = Math.max(env, (k === hits.length - 1 ? 1 : 0.85) * Math.exp(-dt / (k === hits.length - 1 ? 0.085 : 0.0042)));
+      }
+      const n = hp(R());
+      d[i] = (bp(n) * 1.0 + bp2(n) * 0.45) * env;
+    }
+  });
+}
+function clickBuf(ctx) {
+  return drawn(ctx, 'click', 0.04, (d, sr, c, R) => {
+    const hp = biquadFn('hp', 2200, 0.7, sr), bp = biquadFn('bp', 3600, 1.4, sr);
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr, n = hp(R());
+      d[i] = (n * 0.6 + bp(n) * 0.9 + Math.sin(2 * Math.PI * 3100 * t) * 0.5 * Math.exp(-t / 0.002)) * Math.exp(-t / 0.005);
+    }
+  });
 }
 function shaperCurve(ctx, drive) {
   const s = store(ctx);
@@ -102,6 +227,9 @@ const FORMANTS = {
   u: [[370, 950, 2670], [1, 0.32, 0.14]],
 };
 
+// 미리 그린 타악기 버퍼(최고값 1)의 음량. 예전 합성 소리와 같은 크기로 맞췄습니다.
+const CLICK_GAIN = 0.5, CLAP_GAIN = 0.58, HAT_C_GAIN = 0.52, HAT_O_GAIN = 0.6, CRASH_GAIN = 0.5, RIDE_GAIN = 0.11;
+
 // ───────────── 엔진 ─────────────
 /**
  * 재생 한 번(트랙 한 곡이나 미리듣기 하나)마다 만드는 소리 엔진.
@@ -119,6 +247,10 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
   const djHP = F('highpass', 12, 0.7);
   const djLP = F('lowpass', 21000, 0.7);
   const toneLP = F('lowpass', tone, 0.5);
+  // 음색 정리(지연 없는 필터만): 들리지 않는 초저역은 덜고, 웅웅대는 중저역을 살짝 파고, 맨 위에 공기감을 얹습니다.
+  const rumble = F('highpass', 26, 0.7);
+  const mud = F('peaking', 320, 0.9); mud.gain.value = -2;
+  const air = F('highshelf', 8500, 0.7); air.gain.value = 3.5;
   const glue = ctx.createDynamicsCompressor();
   glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 2.4; glue.attack.value = 0.012; glue.release.value = 0.2;
   const makeup = G(1.25);
@@ -128,17 +260,34 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
   const clip = ctx.createWaveShaper();
   { const c = new Float32Array(4096); for (let i = 0; i < 4096; i++) { const x = (i / 4095) * 2 - 1; c[i] = 0.9 * Math.tanh(x * 1.1) / Math.tanh(1.1); } clip.curve = c; }
   const master = G(volume);
-  mix.connect(djHP); djHP.connect(djLP); djLP.connect(toneLP); toneLP.connect(glue); glue.connect(makeup); makeup.connect(limiter); limiter.connect(clip); clip.connect(master);
+  mix.connect(djHP); djHP.connect(djLP); djLP.connect(toneLP); toneLP.connect(rumble); rumble.connect(mud); mud.connect(air); air.connect(glue); glue.connect(makeup); makeup.connect(limiter); limiter.connect(clip); clip.connect(master);
   master.connect(destination || ctx.destination);
 
   // 버스
   const drums = G(1); drums.connect(mix);
   const fxBus = G(1); fxBus.connect(mix);
   const pump = G(1); pump.connect(mix);
-  const verb = ctx.createConvolver(); verb.buffer = impulse(ctx, 2.4, 3.2);
-  const verbIn = G(1), verbOut = G(0.55);
-  const verbHP = F('highpass', 260, 0.6);
-  verbIn.connect(verbHP); verbHP.connect(verb); verb.connect(verbOut); verbOut.connect(pump);
+  // 잔향: 25ms 미리 지연을 둔 긴 홀. 보내기 길에만 있어서 원음 박자는 그대로입니다.
+  const verb = ctx.createConvolver(); verb.buffer = lite ? impulse(ctx, 2.4, 3.2) : impulse(ctx, 2.7, 2.4, 0.025);
+  const verbIn = G(1), verbOut = G(lite ? 0.55 : 0.6);
+  const verbHP = F('highpass', 280, 0.6), verbLP = F('lowpass', 9000, 0.5);
+  verbIn.connect(verbHP); verbHP.connect(verbLP); verbLP.connect(verb); verb.connect(verbOut); verbOut.connect(pump);
+  // 스테레오 코러스(보내기): 좌우에 길이가 다른 짧은 지연을 천천히 흔들어 넓고 두꺼운 소리를 만듭니다. 가벼운 모드에선 끕니다.
+  hatBuf(ctx, false); hatBuf(ctx, true); clapBuf(ctx); clickBuf(ctx); cymbalBuf(ctx, 'crash'); cymbalBuf(ctx, 'ride');
+  const lfos = [];
+  let choIn = null;
+  if (!lite) {
+    choIn = G(1);
+    const choHP = F('highpass', 220, 0.6), cL = ctx.createDelay(0.1), cR = ctx.createDelay(0.1), cm = ctx.createChannelMerger(2), choOut = G(1);
+    cL.delayTime.value = 0.0135; cR.delayTime.value = 0.0195;
+    [[cL, 0.31, 0.0028], [cR, 0.43, 0.0034]].forEach(([dl, hz, depth], i) => {
+      const l = ctx.createOscillator(), g = G(depth);
+      l.frequency.value = hz; l.start(ctx.currentTime + i * 0.37);
+      l.connect(g); g.connect(dl.delayTime); lfos.push(l);
+    });
+    choIn.connect(choHP); choHP.connect(cL); choHP.connect(cR);
+    cL.connect(cm, 0, 0); cR.connect(cm, 0, 1); cm.connect(choOut); choOut.connect(pump);
+  }
   // 핑퐁 딜레이(점 8분음표)
   const dlyIn = G(1), dlyL = ctx.createDelay(2), dlyR = ctx.createDelay(2), fb = G(0.36), damp = F('lowpass', 3200, 0.5), dlyHP = F('highpass', 380, 0.6);
   const merge = ctx.createChannelMerger(2), dlyOut = G(0.42);
@@ -150,11 +299,26 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     node.connect(o.bus === 'fx' ? fxBus : o.bus === 'drums' ? drums : bus);
     if (o.verb) { const g = G(o.verb); node.connect(g); g.connect(verbIn); }
     if (o.dly) { const g = G(o.dly); node.connect(g); g.connect(dlyIn); }
+    if (o.cho && choIn) { const g = G(o.cho); node.connect(g); g.connect(choIn); }
   };
   const ramp = (p, v, t, tc) => p.setTargetAtTime(v, t, tc);
+  // 사람 손맛용 작은 흔들림(정해진 수열이라 렌더할 때마다 같습니다)
+  let seed = 20251110;
+  const jit = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const playBuf = (buf, t, stop, rate = 1) => {
+    const s = ctx.createBufferSource();
+    s.buffer = buf; s.playbackRate.value = rate;
+    s.start(t); if (stop) s.stop(stop);
+    return s;
+  };
+  // 'saw~' 는 위상을 돌린 톱니 중 하나를 고릅니다(정해진 순서라 렌더 결과는 매번 같습니다).
+  // 화음·선율 악기만 씁니다. 베이스는 사인 서브와 위상이 맞아야 음마다 저음 크기가 같으므로 보통 톱니를 씁니다.
+  let phase = 0;
   const osc = (type, f, t, stop, det = 0) => {
     const o = ctx.createOscillator();
-    if (type === 'piano') o.setPeriodicWave(wave(ctx, 'piano', PIANO_AMPS)); else o.type = type;
+    if (type === 'piano') o.setPeriodicWave(wave(ctx, 'piano', PIANO_AMPS));
+    else if (type === 'saw~') { phase = (phase + 7) % SAW_PHASES; o.setPeriodicWave(sawWave(ctx, phase)); }
+    else o.type = type;
     o.frequency.setValueAtTime(f, t);
     if (det) o.detune.setValueAtTime(det, t);
     o.start(t); o.stop(stop);
@@ -221,9 +385,16 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     if (K.lp) { const lp = F('lowpass', K.lp, 0.7); sh.connect(lp); tail = lp; }
     tail.connect(amp); amp.connect(drums);
     if (K.click) {
-      const n = noiseSrc(t, t + 0.03), hp = F('highpass', 1800, 0.7), g = G(0);
-      perc(g.gain, t, K.click * v, 0.0008, 0.012);
-      n.connect(hp); hp.connect(g); g.connect(drums);
+      // 어택: 미리 그린 클릭(노이즈 + 짧은 금속성 톡)
+      const n = playBuf(clickBuf(ctx), t, t + 0.04), g = G(K.click * v * CLICK_GAIN);
+      n.connect(g); g.connect(drums);
+    }
+    // 몸통: 킥 바로 뒤 짧은 저중역 '퍽'(150~250Hz)을 얹어 작은 스피커에서도 킥이 들리게 합니다.
+    if (!lite && o.type !== 'soft') {
+      const kn = osc('sine', f1 * 3.1, t, t + 0.09), kg = G(0);
+      kn.frequency.exponentialRampToValueAtTime(f1 * 2.2, t + 0.05);
+      perc(kg.gain, t, 0.16 * v, 0.001, 0.045);
+      kn.connect(kg); kg.connect(drums);
     }
     duck(t, o.sc || 0);
   }
@@ -240,47 +411,45 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     sends(out, { verb: o.verb ?? 0.12, bus: 'drums' });
   }
   function clap(t, o) {
-    const v = o.v ?? 0.85;
-    const n = noiseSrc(t, t + 0.5), bp = F('bandpass', 1250, 1.1), hp = F('highpass', 700, 0.7), g = G(0);
-    n.connect(hp); hp.connect(bp); bp.connect(g);
-    const p = g.gain;
-    p.setValueAtTime(0, t);
-    for (const k of [0, 0.0105, 0.021]) { p.setValueAtTime(1.2 * v, t + k); p.setTargetAtTime(0.1 * v, t + k + 0.001, 0.0035); }
-    p.setValueAtTime(1.0 * v, t + 0.031);
-    p.setTargetAtTime(0, t + 0.032, (o.dec || 0.16) / 4.2);
-    const out = G(1); g.connect(out);
-    sends(out, { verb: o.verb ?? 0.22, bus: 'drums' });
+    const v = (o.v ?? 0.85) * (0.95 + jit() * 0.1);
+    const n = playBuf(clapBuf(ctx), t, t + 0.65, 0.97 + jit() * 0.06), g = G(0);
+    const p = g.gain, peak = v * CLAP_GAIN;
+    p.setValueAtTime(peak, t);
+    p.setValueAtTime(peak, t + 0.034);
+    p.setTargetAtTime(0, t + 0.034, (o.dec || 0.16) / 3.4);
+    n.connect(g);
+    sends(g, { verb: o.verb ?? 0.24, bus: 'drums' });
   }
+  // 박 위치로 세기·밝기를 살짝 바꾸고(뒷박 강조), 매번 조금씩 다르게 칩니다.
+  const groove = (o) => { const fr = (((o.b ?? 0) % 1) + 1) % 1; return Math.abs(fr - 0.5) < 0.01 ? 1.04 : fr < 0.01 ? 0.97 : 0.9; };
   function hat(t, o, open) {
-    const v = (o.v ?? 0.8) * (open ? 0.85 : 1);
+    const acc = groove(o), hum = 0.94 + jit() * 0.12;
+    const v = (o.v ?? 0.8) * (open ? 0.85 : 1) * acc * hum;
     const dec = open ? (o.dec || 0.26) : (o.dec || 0.042);
-    const n = noiseSrc(t, t + dec * 1.6 + 0.05, 1), hp = F('highpass', 7200, 0.8), pk = F('peaking', 10500, 1.2), g = G(0);
-    pk.gain.value = 5;
-    perc(g.gain, t, 0.34 * v, 0.0008, dec);
-    n.connect(hp); hp.connect(pk); pk.connect(g);
+    const n = playBuf(hatBuf(ctx, open), t, t + dec * 1.8 + 0.05, (0.985 + jit() * 0.03) * (acc > 1 ? 1.01 : 1)), g = G(0);
+    perc(g.gain, t, (open ? HAT_O_GAIN : HAT_C_GAIN) * v, 0.0005, dec * 1.25);
+    n.connect(g);
     const pan = ctx.createStereoPanner(); pan.pan.value = o.pan ?? 0.18;
     g.connect(pan);
-    sends(pan, { verb: open ? 0.06 : 0, bus: 'drums' });
+    sends(pan, { verb: open ? 0.08 : 0.02, bus: 'drums' });
   }
   function crash(t, o) {
     const v = o.v ?? 0.8;
     const dec = o.dec || 1.9;
-    const n = noiseSrc(t, t + dec * 1.5, 0.92), hp = F('highpass', 4200, 0.6), bp = F('peaking', 7000, 0.8), g = G(0);
-    bp.gain.value = 4;
-    perc(g.gain, t, 0.2 * v, 0.002, dec);
-    n.connect(hp); hp.connect(bp); bp.connect(g);
+    const n = playBuf(cymbalBuf(ctx, 'crash'), t, t + Math.min(2.4, dec * 1.6)), g = G(0);
+    g.gain.setValueAtTime(CRASH_GAIN * v, t);
+    g.gain.setTargetAtTime(0, t + 0.05, dec / 3);
+    n.connect(g);
     sends(g, { verb: 0.25, bus: 'drums' });
   }
   function ride(t, o) {
-    const v = o.v ?? 0.7;
-    const n = noiseSrc(t, t + 0.6), bp = F('bandpass', 6200, 2.5), g = G(0);
-    perc(g.gain, t, 0.16 * v, 0.001, 0.4);
-    n.connect(bp); bp.connect(g);
-    const s = osc('square', 3150, t, t + 0.4), sg = G(0), sbp = F('bandpass', 6300, 4);
-    perc(sg.gain, t, 0.02 * v, 0.001, 0.28);
-    s.connect(sbp); sbp.connect(sg);
+    const v = (o.v ?? 0.7) * groove(o) * (0.94 + jit() * 0.12);
+    const n = playBuf(cymbalBuf(ctx, 'ride'), t, t + 0.9), g = G(0);
+    g.gain.setValueAtTime(RIDE_GAIN * v, t);
+    g.gain.setTargetAtTime(0, t + 0.02, 0.16);
+    n.connect(g);
     const pan = ctx.createStereoPanner(); pan.pan.value = -0.25;
-    g.connect(pan); sg.connect(pan); pan.connect(drums);
+    g.connect(pan); pan.connect(drums);
   }
   function shaker(t, o) {
     const v = o.v ?? 0.6;
@@ -336,6 +505,8 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     const amp = G(0);
     const peak = v * (o.level ?? 0.2) / Math.sqrt(ms.length);
     let end;
+    // 겹침 간격: 가운데는 촘촘, 바깥은 넓게(지수 1.4) + 음마다 조금씩 다른 흔들림
+    const spread = (k) => { if (n === 1) return 0; const x = (k / (n - 1)) * 2 - 1; return Math.sign(x) * Math.pow(Math.abs(x), 1.4); };
     if (o.gate) end = gate(amp.gain, t, dur, o.gate, peak, r);
     else end = adsr(amp.gain, t, peak, a, o.d ?? 0.25, o.s ?? 0.85, dur, r);
     const L = ctx.createStereoPanner(), R = ctx.createStereoPanner(), C = G(1);
@@ -345,8 +516,8 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     for (const m of ms) {
       const f = midiToFreq(m);
       for (let k = 0; k < n; k++) {
-        const d = n === 1 ? 0 : ((k / (n - 1)) * 2 - 1) * det;
-        const os = osc('sawtooth', f, t + (k * 0.0007), end, d);
+        const d = k === (n >> 1) ? 0 : spread(k) * det + (jit() - 0.5) * det * 0.12;
+        const os = osc('saw~', f, t + (k * 0.0007), end, d);
         if (o.bend) { os.detune.setValueAtTime(d + o.bend, t); os.detune.linearRampToValueAtTime(d, t + (o.bendT ?? 0.11)); }
         const g = G(k === (n >> 1) ? 0.4 : side);
         os.connect(g);
@@ -362,7 +533,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       lfo.connect(lg); lg.connect(w.gain); lp.connect(w); tail = w;
     }
     tail.connect(amp);
-    sends(amp, o);
+    sends(amp, { cho: 0.45, ...o });
   }
   // 트랜스 게이트: 16분음표마다 켜고 끕니다(문자열 '1'은 켜짐, '.'은 꺼짐)
   function gate(p, t, dur, pat, peak, r) {
@@ -384,7 +555,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     for (const m of ms) {
       const f = midiToFreq(m);
       const end = t + Math.min(dur + 0.1, dec * 2.4) + 0.08;
-      const a = osc('sawtooth', f, t, end, -7), b = osc(o.wave2 || 'square', f, t, end, 7);
+      const a = osc('saw~', f, t, end, -7), b = osc(o.wave2 || 'square', f, t, end, 7);
       const ga = G(0.5), gb = G(o.mix2 ?? 0.3);
       const lp = F('lowpass', cut, o.q ?? 2.2);
       lp.frequency.setValueAtTime(cut, t);
@@ -397,7 +568,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       a.connect(ga); b.connect(gb); ga.connect(lp); gb.connect(lp); lp.connect(amp);
       const pan = ctx.createStereoPanner(); pan.pan.value = o.pan ?? 0;
       amp.connect(pan);
-      sends(pan, o);
+      sends(pan, { cho: 0.4, ...o });
     }
   }
   function piano(ms, t, dur, o) {
@@ -426,7 +597,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       n.connect(nb); nb.connect(ng); ng.connect(amp);
       const pan = ctx.createStereoPanner(); pan.pan.value = Math.max(-0.5, Math.min(0.5, (m - 64) / 40));
       amp.connect(pan);
-      sends(pan, o);
+      sends(pan, { cho: 0.18, ...o });
     }
   }
   // 로즈 전자피아노(로파이)
@@ -452,7 +623,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       tw.connect(amp);
       const pan = ctx.createStereoPanner(); pan.pan.value = ((m % 5) - 2) * 0.12;
       amp.connect(pan);
-      sends(pan, o);
+      sends(pan, { cho: 0.35, ...o });
     }
   }
   function pad(ms, t, dur, o) {
@@ -460,15 +631,19 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     const a = o.a ?? 0.5, r = o.r ?? 1.0;
     const amp = G(0);
     const end = adsr(amp.gain, t, v * (o.level ?? 0.12) / Math.sqrt(ms.length), a, 0.5, 0.9, dur, r);
-    const lp = F('lowpass', o.cut ?? 1600, 0.6);
+    const cut = o.cut ?? 1600;
+    const lp = F('lowpass', cut, 0.6);
+    // 붙는 동안 필터가 천천히 열려 숨 쉬듯 들어옵니다.
+    lp.frequency.setValueAtTime(cut * 0.45, t);
+    lp.frequency.setTargetAtTime(cut, t, Math.max(0.05, a * 0.8));
     const L = ctx.createStereoPanner(), R = ctx.createStereoPanner();
-    L.pan.value = -0.6; R.pan.value = 0.6;
+    L.pan.value = -0.75; R.pan.value = 0.75;
     for (const m of ms) {
       const f = midiToFreq(m);
-      [-10, 0, 11].forEach((d, k) => { const os = osc(o.wave || 'sawtooth', f, t, end, d); const g = G(0.33); os.connect(g); g.connect(k === 1 ? lp : k ? R : L); });
+      [-10, 0, 11].forEach((d, k) => { const os = osc(o.wave || 'saw~', f, t, end, d); const g = G(0.33); os.connect(g); g.connect(k === 1 ? lp : k ? R : L); });
     }
     L.connect(lp); R.connect(lp); lp.connect(amp);
-    sends(amp, { verb: 0.35, ...o });
+    sends(amp, { verb: 0.35, cho: 0.65, ...o });
   }
   function bell(ms, t, dur, o) {
     const v = o.v ?? 0.6;
@@ -484,7 +659,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       });
       const pan = ctx.createStereoPanner(); pan.pan.value = o.pan ?? ((m % 3) - 1) * 0.3;
       amp.connect(pan);
-      sends(pan, { verb: 0.3, dly: 0.2, ...o });
+      sends(pan, { verb: 0.3, dly: 0.2, cho: 0.15, ...o });
     }
   }
   // 저음: 사인 서브(+살짝 찌그러뜨림)
@@ -569,7 +744,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       const f = midiToFreq(m);
       const end = t + dur + (o.r ?? 0.06) * 1.6 + 0.03;
       const src = G(1);
-      const a = osc('sawtooth', f, t, end), b = osc('sawtooth', f * 1.003, t, end);
+      const a = osc('saw~', f, t, end), b = osc('saw~', f * 1.003, t, end);
       a.detune.setValueAtTime(o.scoop ?? -70, t); a.detune.linearRampToValueAtTime(0, t + 0.045);
       b.detune.setValueAtTime(o.scoop ?? -70, t); b.detune.linearRampToValueAtTime(0, t + 0.045);
       if (dur > 0.22) {
@@ -596,7 +771,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       fmt.connect(amp);
       const pan = ctx.createStereoPanner(); pan.pan.value = o.pan ?? 0;
       amp.connect(pan);
-      sends(pan, { verb: 0.22, dly: 0.16, ...o });
+      sends(pan, { verb: 0.22, dly: 0.16, cho: 0.22, ...o });
     }
   }
   // 신스 리드: 톱니 둘 + 사각파, 늦게 들어오는 비브라토, 미끄러지기
@@ -605,7 +780,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     const m = ms[0], f = midiToFreq(m);
     const end = t + dur + (o.r ?? 0.12) * 1.6 + 0.03;
     const mixg = G(1);
-    const parts = [['sawtooth', -9, 0.4], ['sawtooth', 9, 0.4], [o.wave2 || 'square', o.sub ? -1200 : 0, o.sub ? 0.35 : 0.22]];
+    const parts = [['saw~', -9, 0.4], ['saw~', 9, 0.4], [o.wave2 || 'square', o.sub ? -1200 : 0, o.sub ? 0.35 : 0.22]];
     const oscs = parts.map(([ty, d, g0]) => { const os = osc(ty, f, t, end, d); const g = G(g0); os.connect(g); g.connect(mixg); return [os, d]; });
     if (o.glide != null) for (const [os] of oscs) { os.frequency.setValueAtTime(midiToFreq(o.glide), t); os.frequency.exponentialRampToValueAtTime(f, t + 0.06); }
     if (dur > 0.25) {
@@ -621,7 +796,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     const amp = G(0);
     adsr(amp.gain, t, v * (o.level ?? 0.22), o.a ?? 0.006, 0.2, o.s ?? 0.85, dur, o.r ?? 0.12);
     mixg.connect(lp); lp.connect(amp);
-    sends(amp, { verb: 0.2, dly: 0.22, ...o });
+    sends(amp, { verb: 0.2, dly: 0.22, cho: 0.2, ...o });
   }
   // 빅룸 리드: 짧고 굵은 스탭
   function stab(ms, t, dur, o) {
@@ -631,7 +806,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       const life = Math.min(dur, o.dec ?? 0.22);
       const end = t + life + 0.25;
       const mixg = G(1);
-      [[-18, 0.3], [0, 0.35], [17, 0.3]].forEach(([d, g0]) => { const os = osc('sawtooth', f, t, end, d); const g = G(g0); os.connect(g); g.connect(mixg); });
+      [[-18, 0.3], [0, 0.35], [17, 0.3]].forEach(([d, g0]) => { const os = osc('saw~', f, t, end, d); const g = G(g0); os.connect(g); g.connect(mixg); });
       const sq = osc('square', f * 2, t, end, 4), sg = G(0.12); sq.connect(sg); sg.connect(mixg);
       const sh = ctx.createWaveShaper(); sh.curve = shaperCurve(ctx, 2);
       const hp = F('highpass', 200, 0.7), lp = F('lowpass', o.cut ?? 6500, 1);
@@ -641,7 +816,7 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
       amp.gain.setTargetAtTime(v * (o.level ?? 0.2) * 0.6 / Math.sqrt(ms.length), t + 0.01, 0.08);
       amp.gain.setTargetAtTime(0, t + life, 0.035);
       mixg.connect(sh); sh.connect(hp); hp.connect(lp); lp.connect(amp);
-      sends(amp, { verb: 0.32, ...o });
+      sends(amp, { verb: 0.32, cho: 0.2, ...o });
     }
   }
   const VOICES = { saw, pluck, piano, keys, pad, bell, sub, b808, reese, pbass, growl, chop, lead, stab };
@@ -722,7 +897,9 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     const P = presets[e.i] || { voice: e.i };
     const f = VOICES[P.voice];
     if (!f) return;
-    const o = e.o ? { ...P, ...e.o, v: e.v } : { ...P, v: e.v };
+    // 화음·선율 세기를 아주 조금씩 흔들어 사람이 친 것처럼 만듭니다(시각은 건드리지 않습니다).
+    const v = e.v != null && e.k === 'c' ? e.v * (0.95 + jit() * 0.08) : e.v;
+    const o = e.o ? { ...P, ...e.o, v } : { ...P, v };
     if (e.k === 'c') f(e.ms, t, e.d * spb, o);
     else f([e.m], t, e.d * spb, e.gl != null ? { ...o, glide: e.gl } : o);
   }
@@ -769,7 +946,13 @@ export function createEngine({ ctx, destination, bpm = 128, presets = {}, tone =
     },
   };
 
-  return { ctx, spb, master, fx, play, duck, drums: DRUMS, voices: VOICES, effects: FX, nodes: { mix, djHP, djLP, glue, limiter, pump } };
+  /** 재생이 끝난 뒤 계속 도는 코러스 LFO 등을 멈춥니다. */
+  function dispose(at = ctx.currentTime) {
+    for (const l of lfos.splice(0)) { try { l.stop(at); } catch (e) {} }
+    if (wob) { try { wob.l.stop(at); } catch (e) {} wob = null; }
+  }
+
+  return { ctx, spb, master, fx, play, duck, dispose, drums: DRUMS, voices: VOICES, effects: FX, nodes: { mix, djHP, djLP, glue, limiter, pump } };
 }
 
 // ───────────── 덱(트랙 재생기) ─────────────
@@ -824,7 +1007,7 @@ export function createDeck(ctx, track, { destination, owned = new Set(), gain = 
       out.gain.cancelScheduledValues(t);
       out.gain.setValueAtTime(out.gain.value, t);
       out.gain.linearRampToValueAtTime(0, t + fade);
-      setTimeout(() => { try { out.disconnect(); } catch (e) {} }, (fade + 0.5) * 1000);
+      setTimeout(() => { try { out.disconnect(); } catch (e) {} eng.dispose(); }, (fade + 0.5) * 1000);
     },
     fadeOut(sec) { const t = ctx.currentTime; out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(out.gain.value, t); out.gain.linearRampToValueAtTime(0, t + sec); },
     beatTime(b) { return t0 + b * spb; },
