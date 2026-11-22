@@ -1,5 +1,11 @@
 # 게임룸
 
+<!-- LIVE-LINK:START -->
+<p align="center">
+  <a href="https://minwoo19930301.github.io/game-room/"><img alt="바로 가기: minwoo19930301.github.io/game-room" src="https://img.shields.io/badge/%E2%96%B6%20%EB%B0%94%EB%A1%9C%20%EA%B0%80%EA%B8%B0-minwoo19930301.github.io%2Fgame--room-ff5a5f?style=for-the-badge"></a>
+</p>
+<!-- LIVE-LINK:END -->
+
 **브라우저에서 즐기는 Web Games 13종.**
 
 [게임룸 플레이](https://minwoo19930301.github.io/game-room/) · [GitHub 저장소](https://github.com/minwoo19930301/game-room) · [실행 방법](#실행) · [개발과 검증](#개발과-검증) · [출처](docs/PROVENANCE.md)
