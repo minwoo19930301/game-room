@@ -1,0 +1,13 @@
+{
+  "title": "장독대 수비대",
+  "description": "지킴이를 세워 산짐승을 쫓아내요. 해가 뜰 때까지 장독을 지켜 주세요.",
+  "path": "/jangdok-guard/",
+  "preview": "/jangdok-guard/?preview=1",
+  "category": "web-games",
+  "players": 1,
+  "tags": ["디펜스", "마당", "키보드 · 터치"],
+  "source": {"type": "original", "created": "2026-12-06", "license": "MIT"},
+  "rendering": "three.js r160 procedural low-poly 3D yard, DOM HUD, Canvas 2D preview pill",
+  "dependencies": [{"name": "three", "version": "0.160.0", "license": "MIT", "notice": "licenses/THREE-MIT.txt"}],
+  "sounds": "sfx/CREDITS.md"
+}
