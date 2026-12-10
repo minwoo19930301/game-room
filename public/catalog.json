@@ -84,6 +84,13 @@
     "genre": "RUNNER"
   },
   {
+    "id": "jangdok-guard",
+    "title": "장독대 수비대",
+    "url": "jangdok-guard/",
+    "players": "1인",
+    "genre": "DEFENSE"
+  },
+  {
     "id": "chess",
     "title": "클래식 체스",
     "url": "chess/",

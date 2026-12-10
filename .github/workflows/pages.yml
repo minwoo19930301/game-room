@@ -30,6 +30,7 @@ jobs:
         run: |
           npm test --workspaces --if-present
           node --test public/platformer/tests/*.test.mjs
+          node --test public/jangdok-guard/tests/*.test.mjs
       - name: Build all games and the catalog
         run: |
           npm run build
